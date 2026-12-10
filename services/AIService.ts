@@ -2397,21 +2397,22 @@ Occurrence (O):
 - Mention the matched system mode and count in the O reasoning whenever available.
 
 Detection (D):
-- Main returned "d": score Detection using BOTH CURRENT Controls and MITIGATION Actions, assuming mitigation is added to the system.
-- Also provide "baseline.d" using CURRENT Controls only, before mitigation.
-- Better current controls or mitigation detection barriers → LOWER D value.
-- Poor, reactive, or absent controls/mitigations → HIGHER D value (8-10).
-- If current controls or mitigation include condition monitoring, alarms, trips, inspections, diagnostics, proof testing, or specific detection tasks, D decreases accordingly.
-- Never assign low Detection unless detection capability is explicitly stated in CURRENT Controls or MITIGATION Actions.
-- Do not credit vague mitigation text; only concrete barriers should improve Detection.
+- "baseline.d" uses CURRENT Controls only. Main "d" uses CURRENT Controls plus MITIGATION, as if the mitigation is already in place.
+- Score "d" RELATIVE to baseline.d. Ask: what does the mitigation add that the current controls did not already give, against THIS failure mode? If it adds a concrete barrier, "d" MUST be lower than baseline.d, at the anchor band that barrier earns. If it adds nothing new for this mode, "d" equals baseline.d.
+- A concrete barrier is a stated task, check, verification, inspection, test, alarm, trip, monitoring point, interlock, lock or seal regime, or design change aimed at this mode. No particular keyword is needed: verify, confirm, check, walk down, log, lock open, car seal, permit, operator round count the same as inspect or monitor.
+- Detection credits PREVENTION as well as detection: a barrier that reveals the failed state, or the condition that leads to it, before the demand or the end effect is a detection/prevention barrier (for example, confirming a valve or device is in its required position before the protection that depends on it is needed). Periodic verification or inspection = 5-6. Frequent or every-shift verification, or a physical lock/seal regime that is verified = 3-4. Online alarm or trip on this mode = 1-2.
+- When baseline.d is 9-10 because no current controls are stated, any concrete mitigation barrier aimed at this mode moves "d" out of the 9-10 band. Keep "d" at baseline.d only when the mitigation is vague, or only reduces the cause (Occurrence) or the consequence (Severity) without revealing or preventing the failure before impact.
+- Better current controls or mitigation barriers → LOWER D. Poor, reactive, or absent controls and mitigation → HIGHER D (8-10).
+- Never assign low Detection (1-4) unless the stated barrier justifies that band.
+- Do not credit vague mitigation text (no task, check, point, or frequency named).
 
 Consistency Rules:
 - Mild effects must NEVER result in high Severity.
-- When genuinely uncertain between two adjacent bands, choose the HIGHER-RISK band (higher S or D) — but never jump bands beyond what the stated information supports.
+- When genuinely uncertain between two adjacent bands, choose the HIGHER-RISK band (higher S or D) — but never jump bands beyond what the stated information supports. This picks between bands; it is never a reason to give a concrete mitigation no credit.
 - Avoid clustering all values at 5 unless justified.
 - Main S should equal baseline S unless mitigation clearly reduces the end consequence severity.
 - Main O should not be lower than baseline O unless mitigation prevents or reduces the stated cause.
-- Main D should not be lower than baseline D unless mitigation adds concrete detection/prevention controls.
+- Main D must be lower than baseline D when the mitigation adds a concrete detection/prevention barrier for this mode that the current controls did not have; otherwise equal.
 - If mitigation is absent or vague, main S/O/D should equal baseline S/O/D except where current controls already justify baseline detection.
 
 Output Requirements:
@@ -2424,7 +2425,7 @@ Output Requirements:
 - Calculate detectionImprovement = baseline.d - d.
 - Calculate rpnReduction = baselineRpn - mitigatedRpn.
 - Include structured reasoning in exactly this format:
-  S: [score] because [end effect] plus, if applicable, production + safety + asset + cost impacts. O: [score] because [mode/cause likelihood] plus the system mode failure count. Baseline D: [score] because [current controls]. Mitigated D: [score] because [credited mitigation]. Confidence: [high|medium|low].
+  S: [score] because [end effect] plus, if applicable, production + safety + asset + cost impacts. O: [score] because [mode/cause likelihood] plus the system mode failure count. Baseline D: [score] because [current controls]. Mitigated D: [score] because [what the mitigation adds over the current controls, and the band it earns]. Confidence: [high|medium|low].
 - Confidence should reflect input quality and evidence: use "${inputConfidence}" unless the scoring evidence clearly supports another level.
 
 Output format:
@@ -2496,23 +2497,35 @@ normalizeRpnResult(
   // Normalize and clamp
   const clamp = (n: any) => Math.min(10, Math.max(1, Math.round(Number(n) || 5)));
 
-  const hasConcreteMitigation = mitigation.trim() && !/^(none|n\/a|unknown|improve maintenance|regular maintenance|inspect regularly|monitor condition)$/i.test(mitigation.trim());
-  const preventiveMitigation = /\b(replace|redesign|upgrade|modify|prevent|eliminate|filter|clean|balance|align|lubricat|seal|tighten|torque|calibrat|flush|change oil|oil analysis|contamination control|root cause)\b/i.test(mitigation);
-  const detectionMitigation = /\b(alarm|trip|monitor|sensor|transmitter|switch|inspect|inspection|test|proof|diagnostic|vibration|temperature|pressure|flow|level|analysis|sample|trend|detect)\b/i.test(mitigation);
-  const severityMitigation = /\b(relief|contain|secondary containment|shutdown|trip|isolate|interlock|protect|fire|blast|spill|consequence)\b/i.test(mitigation);
+  // Mitigation credit is judged against the baseline by the model, which reads what the
+  // mitigation adds over the current controls. The code only refuses credit for text that
+  // names no barrier at all. It used to also require one of a fixed list of verbs, and any
+  // concrete barrier worded differently ("verify ... locked open", car seal, operator
+  // round) had its reduced score thrown away and stamped back to the baseline.
+  const mitigationText = mitigation.trim();
+  const vagueMitigation = !mitigationText
+    || /^(none|n\/a|na|nil|unknown|tbd|tba|-+|improve maintenance|regular maintenance|routine maintenance|inspect regularly|monitor condition|follow procedures?|as per procedures?)\.?$/i.test(mitigationText)
+    || mitigationText.split(/\s+/).filter(Boolean).length < 3;
+  const hasConcreteMitigation = !vagueMitigation;
 
   const parsedS = clamp(parsed?.s);
   const parsedO = clamp(parsed?.o);
   const parsedD = clamp(parsed?.d);
+  const rawBaselineD = parsed?.baseline?.d ?? parsed?.baseline_d;
+  // A reply without a baseline would otherwise make baseline equal the mitigated score,
+  // which reads as "mitigation did not change this rating". With no current controls the
+  // anchors put Detection at 9-10, so that is the baseline the mitigation is measured from.
+  const noCurrentControls = !currentControls.trim() || /^(none|n\/a|na|nil|unknown|none stated)\.?$/i.test(currentControls.trim());
   const baseline = {
     s: clamp(parsed?.baseline?.s ?? parsed?.baseline_s ?? parsedS),
     o: systemModeEvidence ? systemModeEvidence.occurrenceScore : clamp(parsed?.baseline?.o ?? parsed?.baseline_o ?? parsedO),
-    d: clamp(parsed?.baseline?.d ?? parsed?.baseline_d ?? parsedD)
+    d: rawBaselineD != null ? clamp(rawBaselineD) : (noCurrentControls ? Math.max(parsedD, 9) : parsedD)
   };
 
-  const s = (hasConcreteMitigation && severityMitigation) ? Math.min(parsedS, baseline.s) : baseline.s;
-  const o = (hasConcreteMitigation && preventiveMitigation) ? Math.min(parsedO, baseline.o) : baseline.o;
-  const d = (hasConcreteMitigation && (detectionMitigation || preventiveMitigation)) ? Math.min(parsedD, baseline.d) : baseline.d;
+  // Post-mitigation never worse than baseline; vague mitigation earns nothing.
+  const s = hasConcreteMitigation ? Math.min(parsedS, baseline.s) : baseline.s;
+  const o = hasConcreteMitigation ? Math.min(parsedO, baseline.o) : baseline.o;
+  const d = hasConcreteMitigation ? Math.min(parsedD, baseline.d) : baseline.d;
   const confidence = (['high', 'medium', 'low'].includes(String(parsed?.confidence || '').toLowerCase())
     ? String(parsed.confidence).toLowerCase()
     : inputConfidence) as 'high' | 'medium' | 'low';
@@ -2707,21 +2720,22 @@ Occurrence (O):
 - Mention the matched system mode and count in the O reasoning whenever available.
 
 Detection (D):
-- Main returned "d": score Detection using BOTH CURRENT Controls and MITIGATION Actions, assuming mitigation is added to the system.
-- Also provide "baseline.d" using CURRENT Controls only, before mitigation.
-- Better current controls or mitigation detection barriers → LOWER D value.
-- Poor, reactive, or absent controls/mitigations → HIGHER D value (8-10).
-- If current controls or mitigation include condition monitoring, alarms, trips, inspections, diagnostics, proof testing, or specific detection tasks, D decreases accordingly.
-- Never assign low Detection unless detection capability is explicitly stated in CURRENT Controls or MITIGATION Actions.
-- Do not credit vague mitigation text; only concrete barriers should improve Detection.
+- "baseline.d" uses CURRENT Controls only. Main "d" uses CURRENT Controls plus MITIGATION, as if the mitigation is already in place.
+- Score "d" RELATIVE to baseline.d. Ask: what does the mitigation add that the current controls did not already give, against THIS failure mode? If it adds a concrete barrier, "d" MUST be lower than baseline.d, at the anchor band that barrier earns. If it adds nothing new for this mode, "d" equals baseline.d.
+- A concrete barrier is a stated task, check, verification, inspection, test, alarm, trip, monitoring point, interlock, lock or seal regime, or design change aimed at this mode. No particular keyword is needed: verify, confirm, check, walk down, log, lock open, car seal, permit, operator round count the same as inspect or monitor.
+- Detection credits PREVENTION as well as detection: a barrier that reveals the failed state, or the condition that leads to it, before the demand or the end effect is a detection/prevention barrier (for example, confirming a valve or device is in its required position before the protection that depends on it is needed). Periodic verification or inspection = 5-6. Frequent or every-shift verification, or a physical lock/seal regime that is verified = 3-4. Online alarm or trip on this mode = 1-2.
+- When baseline.d is 9-10 because no current controls are stated, any concrete mitigation barrier aimed at this mode moves "d" out of the 9-10 band. Keep "d" at baseline.d only when the mitigation is vague, or only reduces the cause (Occurrence) or the consequence (Severity) without revealing or preventing the failure before impact.
+- Better current controls or mitigation barriers → LOWER D. Poor, reactive, or absent controls and mitigation → HIGHER D (8-10).
+- Never assign low Detection (1-4) unless the stated barrier justifies that band.
+- Do not credit vague mitigation text (no task, check, point, or frequency named).
 
 Consistency Rules:
 - Mild effects must NEVER result in high Severity.
-- When genuinely uncertain between two adjacent bands, choose the HIGHER-RISK band (higher S or D) — but never jump bands beyond what the stated information supports.
+- When genuinely uncertain between two adjacent bands, choose the HIGHER-RISK band (higher S or D) — but never jump bands beyond what the stated information supports. This picks between bands; it is never a reason to give a concrete mitigation no credit.
 - Avoid clustering all values at 5 unless justified.
 - Main S should equal baseline S unless mitigation clearly reduces the end consequence severity.
 - Main O should not be lower than baseline O unless mitigation prevents or reduces the stated cause.
-- Main D should not be lower than baseline D unless mitigation adds concrete detection/prevention controls.
+- Main D must be lower than baseline D when the mitigation adds a concrete detection/prevention barrier for this mode that the current controls did not have; otherwise equal.
 - If mitigation is absent or vague, main S/O/D should equal baseline S/O/D except where current controls already justify baseline detection.
 - Score each mode on its own evidence. Do NOT copy one mode's scores onto another, and do NOT make scores uniform across the subsystem.
 
@@ -2736,7 +2750,7 @@ Output Requirements:
 - Calculate detectionImprovement = baseline.d - d.
 - Calculate rpnReduction = baselineRpn - mitigatedRpn.
 - Include structured reasoning in exactly this format:
-  S: [score] because [end effect] plus, if applicable, production + safety + asset + cost impacts. O: [score] because [mode/cause likelihood] plus the system mode failure count. Baseline D: [score] because [current controls]. Mitigated D: [score] because [credited mitigation]. Confidence: [high|medium|low].
+  S: [score] because [end effect] plus, if applicable, production + safety + asset + cost impacts. O: [score] because [mode/cause likelihood] plus the system mode failure count. Baseline D: [score] because [current controls]. Mitigated D: [score] because [what the mitigation adds over the current controls, and the band it earns]. Confidence: [high|medium|low].
 - Confidence should reflect input quality and evidence: use each mode's suggested confidence unless the scoring evidence clearly supports another level.
 
 Output format:
