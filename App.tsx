@@ -48,6 +48,7 @@ import {
 } from './services/SystemModesService';
 import { AI_ROUTER_URL_KEY } from './services/AIRouter';
 import { listenForShellSettings } from './services/ShellSettings';
+import { useAIMode } from './services/AIMode';
 
 // Utility functions
 const safeGet = (k: string, f: any) => { try { const i = localStorage.getItem(k); return i ? JSON.parse(i) : f; } catch (e) { return f; } };
@@ -147,6 +148,7 @@ const App = () => {
     const [azureEndpoint, setAzureEndpoint] = useState('');
     /** OXY Connection Flow URL: the one URL every Power Automate call goes through, tagged with its task. */
     const [aiRouterUrl, setAiRouterUrl] = useState('');
+    const [aiMode, setAiMode] = useAIMode();
     /** The AI layer takes the flow URL under this name. */
     const powerAutomateUrl = aiRouterUrl;
     const [engineerEmail, setEngineerEmail] = useState('');
@@ -3021,6 +3023,22 @@ syncFitBtn();
                                             <label className="block text-xs font-semibold text-slate-500 mb-1">OXY Connection Flow URL</label>
                                             <input type="password" value={aiRouterUrl} onChange={e => setAiRouterUrl(e.target.value)} className="w-full border border-slate-200 rounded px-3 py-2 text-sm font-mono outline-none focus:border-brand-500" placeholder="https://..."/>
                                             <p className="text-xs text-slate-400 mt-1">One URL for all OXY flows.</p>
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-500 mb-1">AI mode</label>
+                                            <div className="inline-flex rounded border border-slate-200 p-0.5 bg-slate-50">
+                                                {(['standard', 'expert'] as const).map(mode => (
+                                                    <button key={mode} type="button" onClick={() => setAiMode(mode)}
+                                                        className={`px-4 py-1.5 rounded text-sm font-semibold transition ${aiMode === mode ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500 hover:text-slate-800'}`}>
+                                                        {mode === 'standard' ? 'Standard' : 'Expert'}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <p className="text-xs text-slate-400 mt-1">
+                                                {aiMode === 'standard'
+                                                    ? 'Standard is the default and can see attachments.'
+                                                    : 'Expert runs on the latest frontier models and uses more quota. Attachments and citation reads still use Standard.'}
+                                            </p>
                                         </div>
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-500 mb-1">Default engineer email</label>

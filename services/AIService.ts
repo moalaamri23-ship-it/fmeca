@@ -16,6 +16,7 @@ import { runExclusive } from './CopilotQueue';
 import { pngAttachmentName, toPngPayload } from './imagePng';
 import type { SystemMode } from './SystemModesService';
 import { routeFlowCall, hasFlowRoute, MISSING_FLOW_URL } from './AIRouter';
+import { chatRoute, getAIMode } from './AIMode';
 
 /*
   -------------------------------------------------------------------------
@@ -833,11 +834,13 @@ export const AIService = {
                     throw new Error(MISSING_FLOW_URL);
                 }
                 const postPrompt = async (messages: AIMessage[]): Promise<string> => {
+                    const chat = chatRoute(getAIMode(), { feature: req.feature, hasAttachments: (req.attachments?.length ?? 0) > 0 });
                     const route = routeFlowCall(req.powerAutomateUrl, 'chat', {
                         sessionId: req.sessionId ?? getCopilotSessionId(),
                         prompt: buildCopilotPrompt(messages, tools),
-                        responseFormat: 'text'
-                    }, 'flow');
+                        responseFormat: 'text',
+                        ...chat.extra,
+                    }, chat.target);
                     const res = await fetch(route.url, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -2910,8 +2913,10 @@ Output format:
                 console.log(`[AIService] Copilot: ${attachments.length} attachment(s) already held by this conversation`);
             }
 
-            // Classic AI flow (Execute Agent: attachments + per-session memory) → target "flow".
-            const route = routeFlowCall(req.powerAutomateUrl, 'chat', payload, 'flow');
+            // Settings → AI mode. Attachments (sent now or held by this
+            // conversation) and citation reads always stay on the strong agent.
+            const chat = chatRoute(getAIMode(), { feature: req.feature, hasAttachments: attachments.length > 0 });
+            const route = routeFlowCall(req.powerAutomateUrl, 'chat', { ...payload, ...chat.extra }, chat.target);
             const res = await fetch(route.url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
