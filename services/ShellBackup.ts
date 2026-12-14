@@ -19,7 +19,10 @@
 import type { BackupRecord, LocalStore } from './LocalStore';
 
 export const SHELL_ORIGIN = 'https://relshell.moalaamri23.workers.dev';
-export const isShellOrigin = (o: string) => o === SHELL_ORIGIN || /^http:\/\/localhost(:\d+)?$/.test(o);
+/** A local Shell (http://localhost:*) is trusted only in a dev build; production accepts the deployed Shell alone. */
+const DEV_BUILD = !!(import.meta as any).env?.DEV;
+export const isShellOrigin = (o: string, allowLocalhost: boolean = DEV_BUILD) =>
+    o === SHELL_ORIGIN || (allowLocalhost && /^http:\/\/localhost(:\d+)?$/.test(o));
 
 export const MAX_BATCH_RECORDS = 200;
 export const MAX_BATCH_BYTES = 20 * 1024 * 1024;
@@ -32,6 +35,8 @@ type Sent = { store: string; recordId: string; updatedAt: number };
 export interface ShellBackupDeps {
     win?: Window;
     log?: (msg: string, err?: unknown) => void;
+    /** Accept a http://localhost Shell. Defaults to the build mode (dev only). */
+    allowLocalhost?: boolean;
     /** Told once when a record is too big to back up. */
     onOversize?: (store: string, recordId: string, bytes: number) => void;
 }
@@ -52,14 +57,14 @@ function approxBytes(r: BackupRecord): number {
 }
 
 /** The Shell origin to post to: the embedding page when it is Shell, else the deployed Shell. */
-function guessShellOrigin(win: Window): string {
+function guessShellOrigin(win: Window, allowLocalhost: boolean): string {
     try {
         const ancestor = (win.location as any).ancestorOrigins?.[0];
-        if (typeof ancestor === 'string' && isShellOrigin(ancestor)) return ancestor;
+        if (typeof ancestor === 'string' && isShellOrigin(ancestor, allowLocalhost)) return ancestor;
     } catch { /* not readable */ }
     try {
         const ref = win.document?.referrer ? new URL(win.document.referrer).origin : '';
-        if (ref && isShellOrigin(ref)) return ref;
+        if (ref && isShellOrigin(ref, allowLocalhost)) return ref;
     } catch { /* no referrer */ }
     return SHELL_ORIGIN;
 }
@@ -77,7 +82,8 @@ export function startShellBackup(store: LocalStore, deps: ShellBackupDeps = {}):
     try { framed = win.parent !== win; } catch { framed = true; }
     if (!framed) return { stop() {}, state: () => 'unknown' };
 
-    let shellOrigin = guessShellOrigin(win);
+    const allowLocalhost = deps.allowLocalhost ?? DEV_BUILD;
+    let shellOrigin = guessShellOrigin(win, allowLocalhost);
     let shellState: ShellBackupState = 'unknown';
     /** store\0recordId → the updatedAt last sent in this page's life. */
     const sentVersion = new Map<string, number>();
@@ -139,7 +145,7 @@ export function startShellBackup(store: LocalStore, deps: ShellBackupDeps = {}):
     };
 
     const onMessage = (e: MessageEvent) => {
-        if (e.source !== win.parent || !isShellOrigin(e.origin)) return;
+        if (e.source !== win.parent || !isShellOrigin(e.origin, allowLocalhost)) return;
         const m = e.data as any;
         if (!m || typeof m !== 'object' || m.v !== 1 || typeof m.cfg !== 'string') return;
         shellOrigin = e.origin;

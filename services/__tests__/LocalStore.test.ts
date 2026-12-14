@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { LocalStore, hashData } from '../LocalStore';
-import { SHELL_ORIGIN, startShellBackup } from '../ShellBackup';
+import { SHELL_ORIGIN, isShellOrigin, startShellBackup } from '../ShellBackup';
 
 class MemStorage implements Storage {
     private m = new Map<string, string>();
@@ -360,6 +360,33 @@ describe('Shell backup messages', () => {
         expect(s.pendingRecords().map(r => r.recordId).sort()).toEqual(['chatbot-style', 'p1']);
         f.send({ cfg: 'backupAck', v: 1, batchId: f.posted[2].msg.batchId, state: 'stored', recordIds: ['p1', 'chatbot-style'] });
         expect(s.summary().pending).toBe(0);
+    });
+
+    it('trusts a localhost Shell only in a dev build', async () => {
+        expect(isShellOrigin(SHELL_ORIGIN, false)).toBe(true);
+        expect(isShellOrigin('http://localhost:5173', false)).toBe(false);
+        expect(isShellOrigin('http://localhost:5173', true)).toBe(true);
+        expect(isShellOrigin('https://localhost:5173', true)).toBe(false);
+
+        // Production: a local dev Shell framing the deployed app gets nothing.
+        const s = await newStore();
+        s.put('settings', 'model-name', 'a');
+        const f = fakeFrame();
+        f.win.location.ancestorOrigins = ['http://localhost:5173'];
+        startShellBackup(s, { win: f.win, log: quiet, allowLocalhost: false });
+        expect(f.posted[0].origin).toBe(SHELL_ORIGIN);
+        f.send({ cfg: 'backupState', v: 1, state: 'ok' }, 'http://localhost:5173');
+        f.send({ cfg: 'backupRestore', v: 1, restoreId: 'r', records: [], final: true }, 'http://localhost:5173');
+        await tick();
+        expect(f.posted.map(p => p.msg.cfg)).toEqual(['backupHello']);
+
+        // Dev build: the local Shell is used.
+        const d = fakeFrame();
+        d.win.location.ancestorOrigins = ['http://localhost:5173'];
+        startShellBackup(s, { win: d.win, log: quiet, allowLocalhost: true });
+        expect(d.posted[0].origin).toBe('http://localhost:5173');
+        d.send({ cfg: 'backupState', v: 1, state: 'ok' }, 'http://localhost:5173');
+        expect(d.posted.map(p => p.msg.cfg)).toEqual(['backupHello', 'backupPut']);
     });
 
     it('ignores other origins and other sources', async () => {
