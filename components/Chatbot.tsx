@@ -3,6 +3,7 @@ import { AIService, AIMessage, ToolDefinition } from '../services/AIService';
 import { RAGService } from '../services/RAGService';
 import { Project } from '../types';
 import { Icon } from './Icon';
+import { appStore, CHAT_NO_PROJECT_ID } from '../services/LocalStore';
 
 interface ChatbotProps {
   activeProject: Project | null;
@@ -261,11 +262,12 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
         content: "Hello! I am your FMECA Consultant. I can help analyze your FMECA project, suggest improvements, or identify risks. How can I assist you today?"
     }];
 
-    const chatStorageKey = activeProject?.id ? `rcm_chatbot_msgs_${activeProject.id}` : 'rcm_chatbot_msgs';
+    // Record id of this conversation in appStore's `chats` store.
+    const chatStorageKey = activeProject?.id || CHAT_NO_PROJECT_ID;
 
     // Init Logic
     useEffect(() => {
-        const savedY = localStorage.getItem('rcm_chatbot_y');
+        const savedY = appStore.getLocal('rcm_chatbot_y');
         if (savedY) {
             try { setYPos(Number(savedY)); } catch(e) {}
         } else {
@@ -276,9 +278,9 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
 
     useEffect(() => {
         skipNextSaveRef.current = true;
-        const savedMsgs = localStorage.getItem(chatStorageKey);
-        if (savedMsgs) {
-            try { setMessages(JSON.parse(savedMsgs)); } catch(e) {}
+        const savedMsgs = appStore.get<Message[]>('chats', chatStorageKey);
+        if (Array.isArray(savedMsgs) && savedMsgs.length) {
+            setMessages(savedMsgs);
         } else {
             setMessages(initialMessages);
         }
@@ -289,7 +291,10 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
             skipNextSaveRef.current = false;
             return;
         }
-        localStorage.setItem(chatStorageKey, JSON.stringify(messages));
+        // The greeting alone is not a conversation: opening a project never saves one.
+        const onlyGreeting = messages.length === 1 && messages[0].role === 'assistant' && messages[0].content === initialMessages[0].content;
+        if (onlyGreeting) appStore.remove('chats', chatStorageKey);
+        else appStore.put('chats', chatStorageKey, messages);
         if (isOpen && messagesEndRef.current) {
             messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
         }
@@ -319,7 +324,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
         document.removeEventListener('mousemove', handleMouseMove);
         document.removeEventListener('mouseup', handleMouseUp);
         // Persist Y
-        localStorage.setItem('rcm_chatbot_y', String(yPos)); // Use current state or ref? State updates during drag, so yPos is fresh enough for LS save on up usually, or read from last setter. 
+        appStore.setLocal('rcm_chatbot_y', String(yPos)); // Use current state or ref? State updates during drag, so yPos is fresh enough for LS save on up usually, or read from last setter. 
         // Better to save the value we just set. But React state is async. 
         // We can save in useEffect [yPos] with debounce, or just save here approximately.
         // Actually, let's rely on the state update cycle or save the calc value.
@@ -333,7 +338,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
     // Update mouseUp to use ref
     useEffect(() => {
         if (!isDragging) {
-            localStorage.setItem('rcm_chatbot_y', String(yPos));
+            appStore.setLocal('rcm_chatbot_y', String(yPos));
         }
     }, [yPos, isDragging]);
 
@@ -347,7 +352,7 @@ export const Chatbot: React.FC<ChatbotProps> = ({ activeProject, apiKey, modelNa
     }
   ];
   setMessages(initial);
-  localStorage.removeItem(chatStorageKey);
+  appStore.remove('chats', chatStorageKey);
   };
 
   const buildExternalKnowledgeContext = (userText: string): { context: string; sources: string[] } => {

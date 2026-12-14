@@ -27,6 +27,9 @@
  * call so nothing is ever re-attached inside its active period.
  */
 
+import { appStore } from './LocalStore';
+
+// Kept on this device only (appStore local values, never backed up).
 const SESSION_KEY = 'fmeca_copilot_session_v1';
 const LEDGER_KEY = 'fmeca_copilot_ledger_v1';
 
@@ -65,7 +68,7 @@ type Ledger = Record<string, number>;
 
 function readJson<T>(key: string): T | null {
     try {
-        const raw = localStorage.getItem(key);
+        const raw = appStore.getLocal(key);
         return raw ? (JSON.parse(raw) as T) : null;
     } catch {
         return null;
@@ -74,7 +77,7 @@ function readJson<T>(key: string): T | null {
 
 function writeJson(key: string, value: unknown): void {
     try {
-        localStorage.setItem(key, JSON.stringify(value));
+        appStore.setLocal(key, JSON.stringify(value));
     } catch {
         // A full or blocked store only costs re-attachment, never correctness.
     }
@@ -120,7 +123,7 @@ export function copilotSessionId(options: { oneShot?: boolean } = {}): string {
  */
 export function rotateCopilotSession(): string {
     try {
-        localStorage.removeItem(SESSION_KEY);
+        appStore.removeLocal(SESSION_KEY);
     } catch {
         /* falls through to a fresh record below */
     }

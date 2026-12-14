@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { appStore } from './LocalStore';
 
 /**
  * Settings → AI mode: which agent the OXY Connection Flow runs for Copilot chat.
@@ -10,19 +11,19 @@ import { useEffect, useState } from 'react';
  *
  * Calls that need the strong agent stay on it in Expert mode too: any call that
  * carries or relies on attachments, and reference reads for citations
- * (document smart search). Kept on this device only.
+ * (document smart search). Saved as the `settings/ai-mode` record (backed up).
  */
 export type AIMode = 'standard' | 'expert';
 
-const KEY = 'fmeca-ai-mode';
+const KEY = 'ai-mode';
 const EVENT = 'fmeca-ai-mode-change';
 
 export function getAIMode(): AIMode {
-    try { return localStorage.getItem(KEY) === 'expert' ? 'expert' : 'standard'; } catch { return 'standard'; }
+    return appStore.get('settings', KEY) === 'expert' ? 'expert' : 'standard';
 }
 
 export function setAIMode(mode: AIMode): void {
-    try { localStorage.setItem(KEY, mode); } catch { /* storage blocked */ }
+    try { appStore.put('settings', KEY, mode); } catch { /* storage blocked */ }
     window.dispatchEvent(new Event(EVENT));
 }
 

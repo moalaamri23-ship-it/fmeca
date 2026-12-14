@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TieredModels } from '../services/AIService';
+import { appStore } from '../services/LocalStore';
 
 interface Props {
     value: string;
@@ -11,6 +12,11 @@ interface Props {
 
 const MAX_FAVORITES = 4;
 
+const readFavorites = (provider: string): string[] => {
+    const v = appStore.get('settings', `model-favorites.${provider}`);
+    return Array.isArray(v) ? v.filter((m): m is string => typeof m === 'string') : [];
+};
+
 const StarIcon = ({ filled }: { filled: boolean }) => (
     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2}>
         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
@@ -21,9 +27,7 @@ export const ModelSelector: React.FC<Props> = ({ value, onChange, liveModels, fa
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
 
-    const [favorites, setFavorites] = useState<string[]>(() => {
-        try { return JSON.parse(localStorage.getItem(`fmeca_fav_${provider}`) || '[]'); } catch { return []; }
-    });
+    const [favorites, setFavorites] = useState<string[]>(() => readFavorites(provider));
 
     const [customInput, setCustomInput] = useState('');
     const [showCustom, setShowCustom] = useState(false);
@@ -32,7 +36,7 @@ export const ModelSelector: React.FC<Props> = ({ value, onChange, liveModels, fa
 
     // Reload per-provider state when provider changes
     useEffect(() => {
-        try { setFavorites(JSON.parse(localStorage.getItem(`fmeca_fav_${provider}`) || '[]')); } catch { setFavorites([]); }
+        setFavorites(readFavorites(provider));
         setSearch('');
         setShowCustom(false);
         setCustomInput('');
@@ -55,7 +59,7 @@ export const ModelSelector: React.FC<Props> = ({ value, onChange, liveModels, fa
     }, []);
 
     const persistFavorites = (next: string[]) => {
-        localStorage.setItem(`fmeca_fav_${provider}`, JSON.stringify(next));
+        appStore.put('settings', `model-favorites.${provider}`, next);
         setFavorites(next);
     };
 

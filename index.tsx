@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { CHANNEL } from './services/FsBridge';
+import { appStore } from './services/LocalStore';
+import { startShellBackup } from './services/ShellBackup';
 
 /**
  * Never boot the app inside a window opened for the folder helper.
@@ -46,9 +48,20 @@ if (!reportHijackedHelperWindow()) {
     }
 
     const root = ReactDOM.createRoot(rootElement);
+    // Saved data lives in IndexedDB now: load it (and move any old localStorage
+    // keys in) before the first render, so every read in the app stays synchronous.
     root.render(
-        <React.StrictMode>
-            <App />
-        </React.StrictMode>
+        <div className="h-screen flex items-center justify-center font-sans text-sm text-slate-400 bg-slate-50">
+            <span className="animate-pulse">Loading…</span>
+        </div>
     );
+    appStore.init().finally(() => {
+        root.render(
+            <React.StrictMode>
+                <App />
+            </React.StrictMode>
+        );
+        // Hand changed records to Reliability Shell for backup (only when framed by it).
+        startShellBackup(appStore);
+    });
 }

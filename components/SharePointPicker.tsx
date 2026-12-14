@@ -4,6 +4,7 @@ import {
     SharePointFiles, SpFile, SpListing, SpLocation, SpSite, describeSpError, joinSpPath,
     rootFor, spBaseName, toSpFolderName,
 } from '../services/SharePointFiles';
+import { appStore } from '../services/LocalStore';
 
 /**
  * Browse the SharePoint sites the OXY Connection Flow allows: pick a folder, or
@@ -37,13 +38,13 @@ const LAST_KEY = 'sp_picker_last_location';
 
 function readLast(): SpLocation | null {
     try {
-        const v = JSON.parse(localStorage.getItem(LAST_KEY) || 'null');
+        const v = JSON.parse(appStore.getLocal(LAST_KEY) || 'null');
         return v && typeof v.site === 'string' && typeof v.path === 'string' ? v : null;
     } catch { return null; }
 }
 
 function writeLast(loc: SpLocation) {
-    try { localStorage.setItem(LAST_KEY, JSON.stringify(loc)); } catch { /* storage blocked: not needed */ }
+    try { appStore.setLocal(LAST_KEY, JSON.stringify(loc)); } catch { /* storage blocked: not needed */ }
 }
 
 function formatSize(n: number): string {

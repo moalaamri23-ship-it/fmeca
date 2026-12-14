@@ -49,9 +49,9 @@ import {
 import { AI_ROUTER_URL_KEY } from './services/AIRouter';
 import { listenForShellSettings } from './services/ShellSettings';
 import { useAIMode } from './services/AIMode';
+import { appStore, systemModeIds } from './services/LocalStore';
 
 // Utility functions
-const safeGet = (k: string, f: any) => { try { const i = localStorage.getItem(k); return i ? JSON.parse(i) : f; } catch (e) { return f; } };
 const generateId = () => Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
 const blankRpn = () => ({ s: "", o: "", d: "" });
 
@@ -153,7 +153,7 @@ const App = () => {
     const powerAutomateUrl = aiRouterUrl;
     const [engineerEmail, setEngineerEmail] = useState('');
     const [liveModels, setLiveModels] = useState<Record<string, TieredModels>>(() => {
-        try { return JSON.parse(localStorage.getItem('fmeca_models_cache') || '{}'); } catch { return {}; }
+        try { return JSON.parse(appStore.getLocal('fmeca_models_cache') || '{}'); } catch { return {}; }
     });
     const [modelsFetching, setModelsFetching] = useState(false);
     const [enableChatbot, setEnableChatbot] = useState(true);
@@ -687,11 +687,16 @@ const mergeProjects = (projects: any[]): any => {
     const storageProvider: AttachmentProvider | null = effectiveStorage === 'sharepoint' ? spProvider : localProvider;
     const [attachModal, setAttachModal] = useState<{ open: boolean, type: 'sub' | 'fail' | null, entity: any, sub: Subsystem | null }>({ open: false, type: null, entity: null, sub: null });
     
-    // 1) Initial load (projects, settings, storage)
-    useEffect(() => { 
-    const rawProjects = safeGet('rcm_projects_v44', []);
-setProjects(
-  rawProjects.map((p: any) => {
+    // 1) Initial load (projects, settings, storage). appStore (IndexedDB) was
+    // loaded before the first render, so these reads are synchronous. The same
+    // load runs again after Reliability Shell restores records from a backup.
+    // Saving waits for `booted`, so the defaults above are never written over
+    // the stored values.
+    const [booted, setBooted] = useState(false);
+    const loadFromStore = useCallback(() => {
+    const str = (id: string, fallback: string) => { const v = appStore.get('settings', id); return typeof v === 'string' ? v : fallback; };
+    const bool = (id: string) => appStore.get('settings', id) !== false;
+    const loadedProjects = appStore.list<any>('projects').map(({ data: p }) => {
     const sp: any = sanitizeProject(p);
 
     // Migration:
@@ -705,35 +710,59 @@ setProjects(
       createdAt: created,
       updatedAt: updated
     };
-  })
-); 
-    setApiKey(localStorage.getItem('rcm_api_key_v44') || '');
-    setModelName(localStorage.getItem('rcm_model_name_v1') || 'gemini-2.0-flash');
-    setAiSourceMode(localStorage.getItem('rcm_ai_source_mode') || 'ai');
-    const storedProvider = (localStorage.getItem('rcm_ai_provider') as AIProvider) || 'gemini';
+  });
+    setProjects(loadedProjects);
+    setApiKey(appStore.getLocal('rcm_api_key_v44') || '');
+    setModelName(str('model-name', '') || 'gemini-2.0-flash');
+    setAiSourceMode(str('ai-source-mode', '') || 'ai');
+    const storedProvider = (str('ai-provider', '') as AIProvider) || 'gemini';
     const initialProvider = VISIBLE_PROVIDERS.includes(storedProvider) ? storedProvider : VISIBLE_PROVIDERS[0];
     setAiProvider(initialProvider);
     if (initialProvider !== storedProvider) setModelName(DEFAULT_MODELS[initialProvider]);
-    setAzureEndpoint(localStorage.getItem('rcm_azure_endpoint') || '');
-    setAiRouterUrl(localStorage.getItem(AI_ROUTER_URL_KEY) || '');
-    setEngineerEmail(localStorage.getItem('rcm_engineer_email') || '');
-    setEnableChatbot(localStorage.getItem('rcm_enable_chatbot') !== 'false');
-    setSendFilesMode(localStorage.getItem('fmeca_send_files_v1') === 'all' ? 'all' : 'text');
-    const storedStyle = localStorage.getItem('rcm_chatbot_style');
+    setAzureEndpoint(appStore.getLocal('rcm_azure_endpoint') || '');
+    setAiRouterUrl(appStore.getLocal(AI_ROUTER_URL_KEY) || '');
+    setEngineerEmail(appStore.getLocal('rcm_engineer_email') || '');
+    setEnableChatbot(bool('chatbot-enabled'));
+    setSendFilesMode(str('send-files-mode', '') === 'all' ? 'all' : 'text');
+    const storedStyle = str('chatbot-style', '');
     setChatbotStyle((storedStyle === 'one_sentence' ? 'tldr' : storedStyle as ChatbotResponseStyle) || 'normal');
     // `rcm_agent_workflow` and `rcm_detail_level` are deliberately not read.
     // Generation is always structured now, and a stored "fast" would otherwise
     // bring back a mode that no longer exists.
-    setShowHybridSourceLabels(localStorage.getItem('rcm_show_hybrid_source_labels') !== 'false');
-    setGlobalFileText(localStorage.getItem('rcm_global_file_text') || '');
-    setGlobalFileName(localStorage.getItem('rcm_global_file_name') || '');
-    setChecklistText(localStorage.getItem('rcm_checklist_text') || '');
-    setChecklistFileName(localStorage.getItem('rcm_checklist_name') || '');
-    setSystemType(localStorage.getItem('rcm_system_type') || '');
-    setSystemModes(sanitizeStoredSystemModes(safeGet('rcm_system_modes', [])));
-    setSystemContextEnabled(localStorage.getItem('rcm_system_context_enabled') !== 'false');
-    setAttachmentStorage(localStorage.getItem('fmeca_attachment_storage') === 'local' ? 'local' : 'sharepoint');
+    setShowHybridSourceLabels(bool('hybrid-source-labels'));
+    const reference = appStore.get<{ name: string; text: string }>('knowledge', 'reference');
+    setGlobalFileText(reference?.text || '');
+    setGlobalFileName(reference?.name || '');
+    const checklist = appStore.get<{ name: string; text: string }>('knowledge', 'checklist');
+    setChecklistText(checklist?.text || '');
+    setChecklistFileName(checklist?.name || '');
+    setSystemType(str('system-type', ''));
+    setSystemModes(sanitizeStoredSystemModes(appStore.list('system-modes').map(r => r.data)));
+    setSystemContextEnabled(bool('system-context-enabled'));
+    setAttachmentStorage(str('attachment-storage', '') === 'local' ? 'local' : 'sharepoint');
+    return loadedProjects;
     }, []);
+
+    useEffect(() => {
+        loadFromStore();
+        setBooted(true);
+    }, [loadFromStore]);
+
+    // A restore from Reliability Shell: reload as if the app had just opened. An
+    // open project is replaced only when the restore brought a newer copy of it;
+    // otherwise its unsaved edits stay.
+    useEffect(() => appStore.onRestore(keys => {
+        const fresh = loadFromStore();
+        const restoredProjects = new Set(keys.filter(k => k.store === 'projects').map(k => k.recordId));
+        const ap = activeProjectRef.current;
+        if (!ap || !restoredProjects.has(ap.id)) {
+            if (ap) setProjects(prev => prev.map(p => p.id === ap.id ? ap : p));
+            return;
+        }
+        const replacement = fresh.find((p: any) => p.id === ap.id) || null;
+        setActiveProject(replacement);
+        if (!replacement) setView('dashboard');
+    }), [loadFromStore]);
 
     // Inside Reliability Shell, the flow URL and engineer email entered there replace
     // these. Registered after the load above, so the shell's reply lands last.
@@ -806,43 +835,57 @@ setProjects(
         return () => clearTimeout(t);
     }, [activeProject]);
 
-    // Safety flush: write pending edits synchronously before the tab unloads,
-    // covering the debounce window when closing/reloading.
+    // Safety flush: hand pending edits to the store before the tab goes away,
+    // covering the debounce window when closing/reloading. IndexedDB writes are
+    // asynchronous, so this also runs when the page is hidden, which is the last
+    // moment a write is reliably allowed to finish.
     useEffect(() => {
         const flush = () => {
             const ap = activeProjectRef.current;
             if (!ap) return;
-            try {
-                const merged = projectsRef.current.map(p => p.id === ap.id ? ap : p);
-                localStorage.setItem('rcm_projects_v44', JSON.stringify(merged));
-            } catch { /* quota / serialization — nothing we can do at unload */ }
+            try { appStore.put('projects', ap.id, ap); } catch { /* nothing more we can do at unload */ }
         };
+        const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
         window.addEventListener('beforeunload', flush);
-        return () => window.removeEventListener('beforeunload', flush);
+        window.addEventListener('pagehide', flush);
+        document.addEventListener('visibilitychange', onHidden);
+        return () => {
+            window.removeEventListener('beforeunload', flush);
+            window.removeEventListener('pagehide', flush);
+            document.removeEventListener('visibilitychange', onHidden);
+        };
     }, []);
 
+    // Persist. Each project, setting and file is its own record; appStore marks a
+    // record for backup only when its content really changed, so re-running this
+    // on every state change costs a hash, not a write.
     useEffect(() => {
-        if(projects.length>0) localStorage.setItem('rcm_projects_v44', JSON.stringify(projects));
-        localStorage.setItem('rcm_api_key_v44', apiKey);
-        localStorage.setItem('rcm_model_name_v1', modelName);
-        localStorage.setItem('rcm_ai_source_mode', aiSourceMode);
-        localStorage.setItem('rcm_ai_provider', aiProvider);
-        localStorage.setItem('fmeca_send_files_v1', sendFilesMode);
-        localStorage.setItem('rcm_azure_endpoint', azureEndpoint);
-        localStorage.setItem(AI_ROUTER_URL_KEY, aiRouterUrl);
-        localStorage.setItem('rcm_engineer_email', engineerEmail);
-        localStorage.setItem('rcm_enable_chatbot', String(enableChatbot));
-        localStorage.setItem('rcm_chatbot_style', chatbotStyle);
-        localStorage.setItem('rcm_show_hybrid_source_labels', String(showHybridSourceLabels));
-        localStorage.setItem('rcm_global_file_text', globalFileText);
-        localStorage.setItem('rcm_global_file_name', globalFileName);
-        localStorage.setItem('rcm_checklist_text', checklistText);
-        localStorage.setItem('rcm_checklist_name', checklistFileName);
-        localStorage.setItem('rcm_system_type', systemType);
-        localStorage.setItem('rcm_system_modes', JSON.stringify(systemModes));
-        localStorage.setItem('rcm_system_context_enabled', String(systemContextEnabled));
-        localStorage.setItem('fmeca_attachment_storage', attachmentStorage);
-    }, [attachmentStorage, projects, apiKey, modelName, aiSourceMode, aiProvider, sendFilesMode, azureEndpoint, aiRouterUrl, engineerEmail, enableChatbot, chatbotStyle, showHybridSourceLabels, globalFileText, globalFileName, checklistText, checklistFileName, systemType, systemModes, systemContextEnabled]);
+        if (!booted) return;
+        appStore.syncList('projects', projects.map(p => ({ id: p.id, data: p })));
+        appStore.syncList('system-modes', (() => { const ids = systemModeIds(systemModes); return systemModes.map((m, i) => ({ id: ids[i], data: m })); })());
+        const settings: Record<string, unknown> = {
+            'model-name': modelName,
+            'ai-source-mode': aiSourceMode,
+            'ai-provider': aiProvider,
+            'send-files-mode': sendFilesMode,
+            'chatbot-enabled': enableChatbot,
+            'chatbot-style': chatbotStyle,
+            'hybrid-source-labels': showHybridSourceLabels,
+            'system-type': systemType,
+            'system-context-enabled': systemContextEnabled,
+            'attachment-storage': attachmentStorage,
+        };
+        for (const [id, value] of Object.entries(settings)) appStore.put('settings', id, value);
+        if (globalFileText || globalFileName) appStore.put('knowledge', 'reference', { name: globalFileName, text: globalFileText });
+        else appStore.remove('knowledge', 'reference');
+        if (checklistText || checklistFileName) appStore.put('knowledge', 'checklist', { name: checklistFileName, text: checklistText });
+        else appStore.remove('knowledge', 'checklist');
+        // Kept on this device only, never backed up.
+        appStore.setLocal('rcm_api_key_v44', apiKey);
+        appStore.setLocal('rcm_azure_endpoint', azureEndpoint);
+        appStore.setLocal(AI_ROUTER_URL_KEY, aiRouterUrl);
+        appStore.setLocal('rcm_engineer_email', engineerEmail);
+    }, [booted, attachmentStorage, projects, apiKey, modelName, aiSourceMode, aiProvider, sendFilesMode, azureEndpoint, aiRouterUrl, engineerEmail, enableChatbot, chatbotStyle, showHybridSourceLabels, globalFileText, globalFileName, checklistText, checklistFileName, systemType, systemModes, systemContextEnabled]);
 
     const FETCHABLE_PROVIDERS = ['gemini', 'openai', 'anthropic', 'openrouter'] as const;
     type FetchableProvider = typeof FETCHABLE_PROVIDERS[number];
@@ -854,7 +897,7 @@ setProjects(
             const tiered = await AIService.fetchModels(provider, key);
             setLiveModels(prev => {
                 const next = { ...prev, [provider]: tiered };
-                localStorage.setItem('fmeca_models_cache', JSON.stringify(next));
+                appStore.setLocal('fmeca_models_cache', JSON.stringify(next));
                 return next;
             });
         } catch (e) {
@@ -910,7 +953,7 @@ setProjects(
         setView('editor');
     };
     const closeEditor = () => { if(activeProject) setProjects(projects.map(p => p.id === activeProject.id ? activeProject : p)); setView('dashboard'); setActiveProject(null); };
-    const deleteProject = (id: string, e: React.MouseEvent) => { e.stopPropagation(); ask("Delete this project?",() => { setProjects(prev => prev.filter(p => p.id !== id)); }); };
+    const deleteProject = (id: string, e: React.MouseEvent) => { e.stopPropagation(); ask("Delete this project?",() => { setProjects(prev => prev.filter(p => p.id !== id)); appStore.remove('chats', id); }); };
 
     const exportJSON = () => { if(!activeProject) return; const p:any = normalizeProjectDates(activeProject); const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(p)); const a = document.createElement('a'); a.href = dataStr; a.download = `FMECA_${p.name}.json`; a.click(); };
     const importJSON = async (event: React.ChangeEvent<HTMLInputElement>) => {

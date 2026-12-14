@@ -11,6 +11,7 @@ import {
     pickRootDirectory,
     requestPermission,
 } from './FsBridge';
+import { appStore } from './LocalStore';
 
 export {
     IN_IFRAME,
@@ -32,8 +33,8 @@ const LINK_KEY = (projectId: string) => `fmeca_fs_linked_${projectId}`;
 
 const markLinked = (projectId: string, linked: boolean): void => {
     try {
-        if (linked) localStorage.setItem(LINK_KEY(projectId), '1');
-        else localStorage.removeItem(LINK_KEY(projectId));
+        if (linked) appStore.setLocal(LINK_KEY(projectId), '1');
+        else appStore.removeLocal(LINK_KEY(projectId));
     } catch { /* a hint, never the truth */ }
 };
 
@@ -168,7 +169,7 @@ export class LocalFileSystemProvider implements AttachmentProvider {
      */
     isLinkedSync(projectId: string): boolean {
         if (this.liveRoots.has(projectId)) return true;
-        try { return localStorage.getItem(LINK_KEY(projectId)) === '1'; } catch { return false; }
+        try { return appStore.getLocal(LINK_KEY(projectId)) === '1'; } catch { return false; }
     }
 
     /** Loads the saved root and confirms it is still usable. Never prompts. */

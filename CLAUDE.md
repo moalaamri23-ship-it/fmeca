@@ -90,13 +90,41 @@ Project
 
 ### Persistence
 
-- **Projects** — `localStorage` key `rcm_projects_v44`
-- **API key** — `localStorage` key `rcm_api_key_v44`
-- **Model name** — `localStorage` key `rcm_model_name_v1`
-- **Live model cache** — `localStorage` key `fmeca_models_cache` (JSON of `Record<provider, TieredModels>`, 24h TTL)
-- **Favorites** — `localStorage` key `fmeca_fav_${provider}` per provider (max 4 model IDs)
-- **My Models** (OpenRouter) — `localStorage` key `fmeca_user_models_${provider}` per provider
-- **Filesystem folder handles** — IndexedDB (`FmecaPro_FS`); survives page reloads
+Everything the app saves is in IndexedDB `FmecaPro_Data` (`services/LocalStore.ts`, the `appStore`
+singleton). Nothing is in localStorage any more. `index.tsx` awaits `appStore.init()` before the first
+render (a "Loading…" screen meanwhile), so every read stays synchronous from memory; writes go to
+IndexedDB behind. Every access is wrapped: if IndexedDB fails (third-party frame in Teams, quota) the app
+runs on the old localStorage keys exactly as before and logs it.
+
+- **`records` store** — journal records, backed up through Reliability Shell. One record per object,
+  keyed `[store, recordId]`, envelope `{store, recordId, updatedAt, deviceId, deleted, schema, data}` plus
+  local `pending` / `hash`. Schemas all 1 (`BACKUP_SCHEMAS`).
+  - `projects` — one per project (recordId = project id); list order kept locally
+  - `settings` — `model-name`, `ai-source-mode`, `ai-provider`, `send-files-mode`, `chatbot-enabled`,
+    `chatbot-style`, `hybrid-source-labels`, `system-type`, `system-context-enabled`,
+    `attachment-storage`, `ai-mode`, `model-favorites.<provider>`
+  - `knowledge` — `reference` (knowledge file) and `checklist` (PM checklist), `{name, text}`
+  - `system-modes` — one per System Modes row (id from component + mode)
+  - `chats` — RCM Consultant history per project (`no-project` without one); the greeting alone is not saved
+- **`local` store** — key → string, never backed up, same key names as the old localStorage keys:
+  `rcm_api_key_v44`, `fmeca_ai_router_url`, `rcm_azure_endpoint`, `rcm_engineer_email`,
+  `fmeca_models_cache`, `rcm_chatbot_y`, `sp_picker_last_location`, `fmeca_copilot_session_v1`,
+  `fmeca_copilot_ledger_v1`, `fmeca_fs_linked_<projectId>`; plus `__device_id`, `__migrated_v1`, `order:<store>`.
+- **Rules** — `put` / `syncList` mark a record only when its stable-JSON hash changes (opening or
+  re-rendering never does); a delete is a tombstone (`deleted: true`, `data: null`), kept. App's save
+  effect waits for `booted` so the defaults are never written over stored values.
+- **Migration** — first load reads the old keys (`readLegacy`), writes them, reads back and compares, sets
+  `__migrated_v1`, then removes the keys. A failure keeps the keys. Keys written while running on the
+  fallback set `fmeca_idb_fallback_dirty`, and the next good load imports them as changes.
+- **Backup** — `services/ShellBackup.ts`, the app side of Reliability Shell's
+  `docs/backup-protocol.md` (v1): `backupHello` on load when framed, `backupPut` of pending records when
+  Shell's state is `ok` or `locked` (right after a real change, ≤ 200 records / 20 MB per message), clears
+  `pending` on `backupAck stored`, merges `backupRestore` (never over a newer local record) and answers
+  `backupRestoreAck`; App reloads its state on restore (`appStore.onRestore`). Shell origin checked; nothing
+  sent standalone; no timers. Tests: `services/__tests__/LocalStore.test.ts` (fake-indexeddb).
+- **Not in appStore** — folder handles in IndexedDB `FmecaPro_FS`, SharePoint listing/file cache in
+  `FmecaPro_SP` (both device-only, not backed up). The exported interactive map keeps review notes in the
+  viewer's own localStorage (`services/InteractiveMapReview.ts`): that is the exported file's page, not the app.
 
 ### AI integration
 
