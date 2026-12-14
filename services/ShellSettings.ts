@@ -23,19 +23,27 @@ export interface ShellSettings {
 
 const SHELL_ORIGINS = new Set(['https://relshell.moalaamri23.workers.dev']);
 
-/** The deployed shell, or a shell run locally while developing it. */
-const isShellOrigin = (origin: string) =>
-    SHELL_ORIGINS.has(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+/** A shell run locally (localhost, 127.0.0.1) is trusted only in a dev build. */
+const DEV_BUILD = !!(import.meta as any).env?.DEV;
+
+/** The deployed shell, or in a dev build a shell run locally while developing it. */
+export const isShellOrigin = (origin: string, allowLocalhost: boolean = DEV_BUILD) =>
+    SHELL_ORIGINS.has(origin) || (allowLocalhost && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
 
 /**
  * Ask the shell for its settings and apply each reply. Returns the unsubscribe.
  * `apply` receives only the fields the shell filled, already checked.
  */
-export function listenForShellSettings(apply: (settings: ShellSettings) => void): () => void {
-    if (typeof window === 'undefined' || window.parent === window) return () => {};
+export function listenForShellSettings(
+    apply: (settings: ShellSettings) => void,
+    opts: { win?: Window; allowLocalhost?: boolean } = {},
+): () => void {
+    const win = opts.win ?? (typeof window === 'undefined' ? undefined : window);
+    if (!win || win.parent === win) return () => {};
+    const allowLocalhost = opts.allowLocalhost ?? DEV_BUILD;
 
     const onMessage = (event: MessageEvent) => {
-        if (event.source !== window.parent || !isShellOrigin(event.origin)) return;
+        if (event.source !== win.parent || !isShellOrigin(event.origin, allowLocalhost)) return;
         const data = event.data as { cfg?: unknown; aiRouterUrl?: unknown; engineerEmail?: unknown } | null;
         if (!data || data.cfg !== 'settings') return;
 
@@ -48,8 +56,8 @@ export function listenForShellSettings(apply: (settings: ShellSettings) => void)
         if (settings.aiRouterUrl || settings.engineerEmail) apply(settings);
     };
 
-    window.addEventListener('message', onMessage);
+    win.addEventListener('message', onMessage);
     // The request carries nothing, so any parent may see it; only the shell's reply is used.
-    window.parent.postMessage({ cfg: 'request' }, '*');
-    return () => window.removeEventListener('message', onMessage);
+    win.parent.postMessage({ cfg: 'request' }, '*');
+    return () => win.removeEventListener('message', onMessage);
 }
